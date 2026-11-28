@@ -1,0 +1,43 @@
+# Guia local de orquestração (mantido apenas no ambiente local)
+AGENTS.local.md
+
+# Dependências
+node_modules/
+
+# Builds
+dist/
+build/
+.next/
+out/
+.expo/
+web-build/
+*.tsbuildinfo
+
+# Testes
+coverage/
+
+# Ambiente e segredos
+.env
+.env.*
+!.env.example
+google-services.json
+GoogleService-Info.plist
+serviceAccountKey*.json
+
+# Firebase
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Sistema / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

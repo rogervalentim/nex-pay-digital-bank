@@ -1,0 +1,165 @@
+# Technical Specification — NexPay Digital Banking Ecosystem
+
+## 1. Visão Geral
+
+O **NexPay** é um ecossistema financeiro full-stack em arquitetura monorepo projetado para simular o fluxo completo de operações bancárias digitais, conectando a experiência do cliente final à mesa de análise e compliance em tempo real:
+
+1. **Mobile App (`apps/mobile`):** Aplicativo voltado ao cliente para abertura de conta digital (onboarding/KYC), transferências instantâneas via Pix, consulta de extrato em tempo real e simulação/contratação de crédito consignado.
+2. **Backoffice Web (`apps/web`):** Portal administrativo interno utilizado pelas equipes de compliance e crédito para análise documental (KYC), aprovação/reprovação de propostas de crédito consignado e auditoria de movimentações.
+3. **Shared Domain (`packages/shared`):** Biblioteca interna compartilhada entre Web e Mobile contendo tipagens TypeScript estritas, esquemas de validação Zod, validadores financeiros (CPF, chave Pix) e motor puro de cálculo de juros e margem consignável.
+
+---
+
+## 2. Stack Tecnológica
+
+* **Linguagem:** TypeScript (`strict: true` em todos os workspaces)
+* **Gerenciamento de Monorepo:** NPM Workspaces (`apps/mobile`, `apps/web`, `packages/shared`)
+* **Mobile:** React Native com Expo (SDK mais recente), Expo Router, NativeWind / StyleSheet tipado, React Hook Form + Zod
+* **Web (Backoffice):** Next.js (App Router), React, Tailwind CSS, Shadcn/UI, Lucide Icons, React Hook Form + Zod
+* **Backend & Infraestrutura (BaaS):** Firebase Authentication, Cloud Firestore (listeners em tempo real e transações atômicas) e Firebase Storage (armazenamento de documentos KYC)
+* **Integrações Externas:** API REST ViaCEP (`https://viacep.com.br/ws/{cep}/json/`) para preenchimento automático de endereço no fluxo de onboarding
+* **Qualidade & CI/CD:** Jest, React Testing Library (`@testing-library/react` e `@testing-library/react-native`) e GitHub Actions (`typecheck` + suíte de testes automatizados)
+
+---
+
+## 3. Estrutura do Monorepo
+
+```text
+nexpay-ecosystem/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                 # Pipeline de Jest + TypeScript check
+├── apps/
+│   ├── mobile/                    # App React Native (Expo)
+│   │   ├── app/                   # Rotas (auth, onboarding, dashboard, pix, consignado)
+│   │   ├── components/            # Componentes UI reutilizáveis
+│   │   ├── services/              # Integração Firebase & ViaCEP REST
+│   │   └── __tests__/             # Testes unitários e de integração mobile
+│   └── web/                       # Portal Interno Next.js (App Router)
+│       ├── src/
+│       │   ├── app/               # Rotas (/login, /dashboard, /kyc, /credito, /auditoria)
+│       │   ├── components/        # Tabelas, modais de decisão, badges de status
+│       │   ├── lib/               # Configuração Firebase Client & helpers
+│       │   └── __tests__/         # Testes unitários e de integração web
+├── packages/
+│   └── shared/                    # Núcleo de domínio compartilhado
+│       ├── src/
+│       │   ├── types/             # Interfaces UserAccount, Transaction, ConsignadoRequest
+│       │   ├── schemas/           # Validações Zod (CPF, CEP, Pix, Proposta)
+│       │   ├── domain/            # Regras financeiras puras (Tabela Price, margem, saldo)
+│       │   └── __tests__/         # Testes unitários das regras de negócio
+├── package.json                   # Configuração de Workspaces
+└── ARCHITECTURE.md                # Especificação técnica do sistema
+```
+
+---
+
+## 4. Modelagem de Dados (Cloud Firestore)
+
+> **Decisão Arquitetural:** Todos os valores monetários são armazenados e processados como números inteiros em **centavos** (ex: `150000` = `R$ 1.500,00`) para eliminar imprecisões de aritmética de ponto flutuante.
+
+### Coleção: `users`
+```ts
+export type AccountStatus = 'PENDING_KYC' | 'APPROVED' | 'REJECTED';
+
+export interface UserAccount {
+  uid: string;
+  fullName: string;
+  cpf: string;
+  email: string;
+  phone: string;
+  address: {
+    cep: string;
+    street: string;
+    number: string;
+    neighborhood: string;
+    city: string;
+    state: string;
+  };
+  kycDocumentUrl?: string;
+  accountStatus: AccountStatus;
+  rejectionReason?: string;
+  balance: number; // Em centavos (ex: 150000 = R$ 1.500,00)
+  monthlyIncome: number; // Renda/benefício declarado em centavos
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+### Coleção: `transactions`
+```ts
+export type TransactionType = 'PIX_IN' | 'PIX_OUT' | 'CONSIGNADO_CREDIT';
+
+export interface Transaction {
+  id: string;
+  accountId: string;
+  type: TransactionType;
+  amount: number; // Em centavos
+  description: string;
+  pixKey?: string;
+  counterpartyName?: string;
+  createdAt: string;
+}
+```
+
+### Coleção: `consignado_requests`
+```ts
+export type LoanStatus = 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED';
+
+export interface ConsignadoRequest {
+  id: string;
+  accountId: string;
+  userName: string;
+  userCpf: string;
+  requestedAmount: number; // Em centavos
+  installments: number; // 12, 24, 36, 48, 60, 72
+  monthlyInstallmentAmount: number; // Em centavos
+  interestRateMonthly: number; // Ex: 0.018 (1.8% a.m.)
+  status: LoanStatus;
+  reviewedBy?: string; // Identificador do analista responsável
+  reviewNotes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+---
+
+## 5. Regras de Negócio & Consistência
+
+1. **Onboarding & KYC:** Contas recém-criadas iniciam com status `PENDING_KYC` e saldo zerado. A aprovação no backoffice libera a conta e credita um bônus inicial de abertura (`R$ 100,00`).
+2. **Transferências Pix:** Validam formato da chave, valor positivo e disponibilidade de saldo no pacote compartilhado antes da persistência.
+3. **Crédito Consignado & Atomicidade:**
+   * A parcela mensal máxima permitida não pode ultrapassar **35% da renda mensal declarada** (margem consignável), calculada via **Tabela Price**.
+   * A aprovação de crédito no portal Web executa uma transação atômica (`runTransaction`) no Firestore, garantindo que a atualização do status da proposta (`APPROVED`), o incremento do saldo do cliente (`balance`) e a geração do lançamento no extrato (`CONSIGNADO_CREDIT`) ocorram de forma indivisível.
+
+---
+
+## 6. Roadmap de Implementação
+
+### Fase 1 — Fundação & Domínio Compartilhado (`packages/shared`)
+* Configuração do monorepo (`package.json` raiz, `tsconfig.base.json`, ESLint/Prettier).
+* Implementação de tipagens estritas, validador matemático de CPF e formatadores de moeda (centavos $\leftrightarrow$ BRL).
+* Motor de cálculo de crédito consignado (margem de 35% e Tabela Price) e validações de transferência Pix.
+* Cobertura de testes unitários em `packages/shared/src/__tests__/`.
+
+### Fase 2 — Backoffice Web (`apps/web`)
+* Setup Next.js (App Router), TypeScript, Tailwind CSS e Shadcn/UI.
+* Integração com Firebase Auth (login de analista + botão **"Acesso Demo Rápido"** para avaliação imediata sem criação de conta).
+* **Fila de Abertura de Conta (KYC):** listagem em tempo real (`onSnapshot`) de usuários `PENDING_KYC`, visualização documental e ações de aprovação (com crédito de bônus inicial) ou reprovação com motivo obrigatório.
+* **Mesa de Crédito Consignado:** análise das propostas `UNDER_REVIEW` com cálculo de comprometimento de margem e aprovação via `runTransaction` no Firestore.
+* **Auditoria & Logs:** tabela filtrável com histórico de decisões dos analistas.
+* Testes de componentes e fluxos com Jest e React Testing Library.
+
+### Fase 3 — Aplicativo Mobile (`apps/mobile`)
+* Setup Expo, TypeScript e Expo Router.
+* **Autenticação & Onboarding:** cadastro multi-etapas com Zod, preenchimento automático de endereço via API REST ViaCEP, upload de documento no Firebase Storage e acompanhamento de status em tempo real.
+* **Home & Extrato:** visualização de saldo (com toggle de privacidade) e extrato em tempo real com filtro por tipo de movimentação.
+* **Área Pix:** envio de Pix com validação de saldo via `packages/shared` e emissão de comprovante.
+* **Crédito Consignado:** simulador interativo integrado ao motor de cálculo compartilhado e acompanhamento de status da proposta.
+* Testes unitários e de integração com Jest e React Native Testing Library.
+
+### Fase 4 — CI/CD & Documentação
+* Workflow do GitHub Actions (`.github/workflows/ci.yml`) executando `typecheck` e `jest` em todos os workspaces.
+* Script de seed e reset de dados demo para demonstrações.
+* Documentação operacional completa no `README.md`.
