@@ -24,6 +24,7 @@ import { DomainError } from '@/lib/errors';
 import { COLLECTIONS, parseTransaction, parseUser } from './collections';
 
 export const STATEMENT_LIMIT = 200;
+export const PIX_TRANSACTION_PREFIX = 'pix-';
 
 /** Extrato em tempo real, do lançamento mais recente para o mais antigo. */
 export function statementSource(uid: string): LiveSource<Transaction> {
@@ -55,7 +56,12 @@ export async function sendPix(
   form: PixTransferFormData,
 ): Promise<Transaction> {
   const userRef = doc(db, COLLECTIONS.users, uid);
-  const transactionRef = doc(collection(db, COLLECTIONS.transactions));
+  // Prefixo exigido por firestore.rules: separa os Pix dos IDs reservados do backoffice.
+  const transactionRef = doc(
+    db,
+    COLLECTIONS.transactions,
+    `${PIX_TRANSACTION_PREFIX}${doc(collection(db, COLLECTIONS.transactions)).id}`,
+  );
 
   return runTransaction(db, async (tx) => {
     const snapshot = await tx.get(userRef);

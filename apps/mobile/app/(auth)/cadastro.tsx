@@ -21,6 +21,7 @@ import { Banner } from '@/components/ui/feedback';
 import { FormMoneyField, FormTextField } from '@/components/ui/form-fields';
 import { Screen } from '@/components/ui/screen';
 import { StepIndicator } from '@/components/ui/step-indicator';
+import { useHardwareBack } from '@/hooks/use-hardware-back';
 import { toUserMessage } from '@/lib/errors';
 import { maskCepInput, maskCpfInput, maskPhoneInput } from '@/lib/masks';
 import { spacing, typography } from '@/lib/theme';
@@ -109,11 +110,14 @@ function AddressStep({
   submitLabel,
   submitting,
   onNext,
+  onBack,
 }: {
-  initial?: OnboardingAddress;
+  /** Rascunho da etapa (inclusive incompleto), preservado ao voltar e avançar. */
+  initial?: OnboardingAddressInput;
   submitLabel: string;
   submitting: boolean;
   onNext: (data: OnboardingAddress) => void;
+  onBack: (draft: OnboardingAddressInput) => void;
 }) {
   const [lookup, setLookup] = useState<
     { status: 'idle' | 'loading' } | { status: 'error'; message: string }
@@ -126,9 +130,7 @@ function AddressStep({
     OnboardingAddress
   >({
     resolver: zodResolver(onboardingAddressSchema),
-    defaultValues: initial
-      ? { ...initial, cep: maskCepInput(initial.cep) }
-      : { cep: '', street: '', number: '', neighborhood: '', city: '' },
+    defaultValues: initial ?? { cep: '', street: '', number: '', neighborhood: '', city: '' },
   });
 
   const searchCep = useCallback(async () => {
@@ -156,7 +158,10 @@ function AddressStep({
 
   // Busca automática ao completar os 8 dígitos (uma vez por CEP digitado).
   const cep = useWatch({ control, name: 'cep' });
-  const lastLookup = useRef(initial?.cep ?? null);
+  // Ao voltar para esta etapa, o CEP já consultado não é buscado de novo.
+  const lastLookup = useRef<string | null>(onlyDigits(initial?.cep ?? '') || null);
+  const goBack = () => onBack(getValues());
+  useHardwareBack(goBack, !submitting);
   useEffect(() => {
     const digits = onlyDigits(cep);
     if (digits.length === 8 && digits !== lastLookup.current) {
@@ -169,11 +174,14 @@ function AddressStep({
     <Screen
       edges={['bottom']}
       footer={
-        <Button
-          title={submitLabel}
-          loading={submitting}
-          onPress={() => void handleSubmit(onNext)()}
-        />
+        <>
+          <Button
+            title={submitLabel}
+            loading={submitting}
+            onPress={() => void handleSubmit(onNext)()}
+          />
+          <Button title="Voltar" variant="ghost" disabled={submitting} onPress={goBack} />
+        </>
       }
     >
       <StepIndicator steps={STEPS} current={1} />
@@ -241,24 +249,30 @@ function AddressStep({
 function PasswordStep({
   submitting,
   onSubmit,
+  onBack,
 }: {
   submitting: boolean;
   onSubmit: (data: NewPassword) => void;
+  onBack: () => void;
 }) {
   const { control, handleSubmit } = useForm<NewPasswordInput, unknown, NewPassword>({
     resolver: zodResolver(newPasswordSchema),
     defaultValues: { password: '', confirmPassword: '' },
   });
+  useHardwareBack(onBack, !submitting);
 
   return (
     <Screen
       edges={['bottom']}
       footer={
-        <Button
-          title="Criar minha conta"
-          loading={submitting}
-          onPress={() => void handleSubmit(onSubmit)()}
-        />
+        <>
+          <Button
+            title="Criar minha conta"
+            loading={submitting}
+            onPress={() => void handleSubmit(onSubmit)()}
+          />
+          <Button title="Voltar" variant="ghost" disabled={submitting} onPress={onBack} />
+        </>
       }
     >
       <StepIndicator steps={STEPS} current={2} />
@@ -295,6 +309,7 @@ export default function SignUpScreen() {
   const [step, setStep] = useState(0);
   const [personal, setPersonal] = useState<OnboardingPersonalData>();
   const [address, setAddress] = useState<OnboardingAddress>();
+  const [addressDraft, setAddressDraft] = useState<OnboardingAddressInput>();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -337,13 +352,19 @@ export default function SignUpScreen() {
       <>
         {banner}
         <AddressStep
-          initial={address}
+          initial={addressDraft}
           submitLabel={resumingEmail ? 'Concluir cadastro' : 'Continuar'}
           submitting={submitting}
           onNext={(data) => {
             setAddress(data);
+            setAddressDraft({ ...data, cep: maskCepInput(data.cep) });
             if (resumingEmail) void finish(undefined, data);
             else setStep(2);
+          }}
+          onBack={(draft) => {
+            setAddressDraft(draft);
+            setError(null);
+            setStep(0);
           }}
         />
       </>
@@ -353,7 +374,14 @@ export default function SignUpScreen() {
   return (
     <>
       {banner}
-      <PasswordStep submitting={submitting} onSubmit={({ password }) => void finish(password)} />
+      <PasswordStep
+        submitting={submitting}
+        onSubmit={({ password }) => void finish(password)}
+        onBack={() => {
+          setError(null);
+          setStep(1);
+        }}
+      />
     </>
   );
 }

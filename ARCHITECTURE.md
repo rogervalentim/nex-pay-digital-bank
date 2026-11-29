@@ -32,8 +32,11 @@ nexpay-ecosystem/
 ├── apps/
 │   ├── mobile/                    # App React Native (Expo)
 │   │   ├── app/                   # Rotas (auth, onboarding, dashboard, pix, consignado)
-│   │   ├── components/            # Componentes UI reutilizáveis
+│   │   ├── components/            # Componentes UI reutilizáveis e provedor de sessão
+│   │   ├── hooks/                 # Listeners em tempo real e preferências do aparelho
+│   │   ├── lib/                   # Configuração Firebase, tema, máscaras e formatadores
 │   │   ├── services/              # Integração Firebase & ViaCEP REST
+│   │   ├── test/                  # Fixtures e Firestore em memória para os testes
 │   │   └── __tests__/             # Testes unitários e de integração mobile
 │   └── web/                       # Portal Interno Next.js (App Router)
 │       ├── src/
@@ -81,6 +84,7 @@ export interface UserAccount {
   rejectionReason?: string;
   balance: number; // Em centavos (ex: 150000 = R$ 1.500,00)
   lastCreditTransactionId?: string; // Último lançamento CONSIGNADO_CREDIT aplicado ao saldo
+  lastDebitTransactionId?: string; // Último lançamento PIX_OUT debitado do saldo
   monthlyIncome: number; // Renda/benefício declarado em centavos
   createdAt: string;
   updatedAt: string;
@@ -157,6 +161,9 @@ Cada decisão grava documentos com IDs fixos, o que impede decisões duplicadas 
 | KYC reprovado | — | `audit_logs/kyc-{uid}` |
 | Crédito aprovado | `transactions/consignado-{requestId}` (`CONSIGNADO_CREDIT`) | `audit_logs/credit-{requestId}` |
 | Crédito reprovado | — | `audit_logs/credit-{requestId}` |
+| Pix enviado (app) | `transactions/pix-{idAleatório}` (`PIX_OUT`) | — |
+
+O prefixo `pix-` é exigido pelas regras: o cliente não consegue ocupar os IDs reservados das decisões do backoffice.
 
 ---
 
@@ -166,6 +173,8 @@ Cada decisão grava documentos com IDs fixos, o que impede decisões duplicadas 
    * A aprovação é atômica: status `APPROVED`, incremento do saldo, lançamento `KYC_BONUS` no extrato e registro em `audit_logs`. A reprovação grava o motivo obrigatório (10 a 500 caracteres) e a auditoria.
    * O documento fica no Storage em `kyc/{uid}/{arquivo}` (imagem JPEG/PNG/WebP ou PDF, até 10 MB), é imutável após o envio e só pode ser enviado enquanto a conta está `PENDING_KYC`. O backoffice só exibe URLs do bucket do projeto na pasta do próprio titular.
 2. **Transferências Pix:** Validam formato da chave, valor positivo e disponibilidade de saldo no pacote compartilhado antes da persistência.
+   * O envio é uma transação atômica: relê o saldo, revalida a transferência (inclusive o bloqueio de envio para as chaves da própria conta: CPF, e-mail e celular), grava o lançamento `PIX_OUT` e debita o saldo, registrando `lastDebitTransactionId`. As regras do Firestore só aceitam débito igual ao valor de um lançamento novo e saldo final não negativo.
+   * O Pix enviado simula uma transferência para fora da NexPay: nenhuma outra conta é creditada. Lançamentos `PIX_IN` não podem ser criados por clientes e são gerados apenas pelo script de seed.
 3. **Crédito Consignado & Atomicidade:**
    * A parcela mensal máxima permitida não pode ultrapassar **35% da renda mensal declarada** (margem consignável), calculada via **Tabela Price**.
    * A aprovação de crédito no portal Web executa uma transação atômica (`runTransaction`) no Firestore, garantindo que a atualização do status da proposta (`APPROVED`), o incremento do saldo do cliente (`balance`) e a geração do lançamento no extrato (`CONSIGNADO_CREDIT`) ocorram de forma indivisível.

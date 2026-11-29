@@ -108,6 +108,12 @@ service cloud.firestore {
         && isIsoDate(request.resource.data.updatedAt);
     }
 
+    // IDs de Pix ficam no prefixo pix-: o cliente não consegue ocupar os IDs reservados
+    // das decisões do backoffice (kyc-bonus-{uid}, consignado-{id}) e travá-las.
+    function isPixTransactionId(txId) {
+      return txId is string && txId.matches('^pix-[A-Za-z0-9]{1,40}$');
+    }
+
     // Pix enviado pelo titular: a redução de saldo precisa ser exatamente o valor de um
     // lançamento PIX_OUT novo, criado na mesma transação, sem deixar o saldo negativo.
     function ownerPixDebit(uid) {
@@ -116,7 +122,7 @@ service cloud.firestore {
       return isOwner(uid)
         && resource.data.accountStatus == 'APPROVED'
         && changedOnly(['balance', 'lastDebitTransactionId', 'updatedAt'])
-        && txId is string
+        && isPixTransactionId(txId)
         && !exists(txPath)
         && getAfter(txPath).data.type == 'PIX_OUT'
         && getAfter(txPath).data.accountId == uid
@@ -133,6 +139,32 @@ service cloud.firestore {
         && isKycDocumentUrl(uid, request.resource.data.kycDocumentUrl);
     }
 
+    function isText(value, minSize, maxSize) {
+      return value is string && value.size() >= minSize && value.size() <= maxSize;
+    }
+
+    // Formato mínimo exigido por userAccountSchema (@nexpay/shared): uma conta fora do
+    // contrato seria descartada pelo backoffice e nunca apareceria na fila de KYC.
+    function isValidNewAccount(data) {
+      let address = data.address;
+      return isText(data.fullName, 5, 120)
+        && data.fullName.matches('^[^ ]+( +[^ ]+)+$')
+        && data.cpf is string && data.cpf.matches('^[0-9]{11}$')
+        && isText(data.email, 3, 254)
+        && data.phone is string && data.phone.matches('^[0-9]{10,11}$')
+        && data.monthlyIncome is int && data.monthlyIncome > 0
+        && address is map
+        && address.keys().hasOnly(['cep', 'street', 'number', 'neighborhood', 'city', 'state'])
+        && address.cep is string && address.cep.matches('^[0-9]{8}$')
+        && isText(address.street, 1, 200)
+        && isText(address.number, 1, 10)
+        && isText(address.neighborhood, 1, 120)
+        && isText(address.city, 1, 120)
+        && address.state in ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT',
+          'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP',
+          'SE', 'TO'];
+    }
+
     match /users/{uid} {
       allow read: if isOwner(uid) || isAnalyst();
 
@@ -143,13 +175,11 @@ service cloud.firestore {
           'balance', 'monthlyIncome', 'createdAt', 'updatedAt'])
         && request.resource.data.uid == uid
         && request.resource.data.email == request.auth.token.email
-        && request.resource.data.cpf is string
-        && request.resource.data.cpf.matches('^[0-9]{11}$')
+        && isValidNewAccount(request.resource.data)
         && request.resource.data.accountStatus == 'PENDING_KYC'
         && request.resource.data.balance == 0
-        && request.resource.data.monthlyIncome is int
-        && request.resource.data.monthlyIncome > 0
-        && isIsoDate(request.resource.data.createdAt);
+        && isIsoDate(request.resource.data.createdAt)
+        && isIsoDate(request.resource.data.updatedAt);
 
       allow update: if (isAnalyst()
           && (kycApproval(uid) || kycRejection(uid) || consignadoDisbursement(uid)))
@@ -188,7 +218,8 @@ service cloud.firestore {
     function pixOutDebit(txId) {
       let data = request.resource.data;
       let userPath = docPath('users', request.auth.uid);
-      return data.keys().hasOnly(
+      return isPixTransactionId(txId)
+        && data.keys().hasOnly(
           ['id', 'accountId', 'type', 'amount', 'description', 'pixKey', 'createdAt'])
         && data.type == 'PIX_OUT'
         && data.accountId == request.auth.uid

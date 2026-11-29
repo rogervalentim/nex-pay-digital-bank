@@ -85,7 +85,7 @@ describe('sendPix', () => {
     const result = await sendPix(db, 'user-123', pixForm('joao@example.com', 2_500, 'Almoço'));
 
     const expected = {
-      id: 'auto-1',
+      id: 'pix-auto-1',
       accountId: 'user-123',
       type: 'PIX_OUT',
       amount: 2_500,
@@ -95,11 +95,11 @@ describe('sendPix', () => {
     };
     expect(result).toEqual(expected);
     expect(mockStore.writes).toEqual([
-      { op: 'set', path: 'transactions/auto-1', data: expected },
+      { op: 'set', path: 'transactions/pix-auto-1', data: expected },
       {
         op: 'update',
         path: 'users/user-123',
-        data: { balance: 47_500, lastDebitTransactionId: 'auto-1', updatedAt: FIXED_NOW },
+        data: { balance: 47_500, lastDebitTransactionId: 'pix-auto-1', updatedAt: FIXED_NOW },
       },
     ]);
   });

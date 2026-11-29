@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { render, screen, userEvent, waitFor } from '@testing-library/react-native';
+import { BackHandler } from 'react-native';
 import type * as ReactNative from 'react-native';
 
 import SignUpScreen from '@/app/(auth)/cadastro';
@@ -204,6 +205,65 @@ describe('SignUpScreen', () => {
         expect.objectContaining({ password: undefined }),
       ),
     );
+  });
+
+  it('volta entre as etapas preservando o que foi digitado', async () => {
+    const user = userEvent.setup();
+    await render(<SignUpScreen />);
+    await fillPersonal(user);
+    await user.press(screen.getByRole('button', { name: 'Continuar' }));
+
+    await user.type(await screen.findByLabelText('CEP'), '01310100');
+    await waitFor(() =>
+      expect(screen.getByLabelText('Logradouro')).toHaveDisplayValue('Avenida Paulista'),
+    );
+    await user.type(screen.getByLabelText('Número'), '10');
+    await user.press(screen.getByRole('button', { name: 'Voltar' }));
+
+    expect(await screen.findByText('Etapa 1 de 3 · Dados pessoais')).toBeOnTheScreen();
+    expect(screen.getByLabelText('CPF')).toHaveDisplayValue('529.982.247-25');
+    expect(screen.getByLabelText('Renda ou benefício mensal')).toHaveDisplayValue('R$ 3.000,00');
+    await user.press(screen.getByRole('button', { name: 'Continuar' }));
+
+    // Rascunho incompleto mantido e CEP não consultado de novo.
+    expect(await screen.findByLabelText('Número')).toHaveDisplayValue('10');
+    expect(screen.getByLabelText('CEP')).toHaveDisplayValue('01310-100');
+    expect(mockLookupCep).toHaveBeenCalledTimes(1);
+    await user.type(screen.getByLabelText('Número'), '00');
+    await user.press(screen.getByRole('button', { name: 'Continuar' }));
+
+    expect(await screen.findByText('Etapa 3 de 3 · Senha de acesso')).toBeOnTheScreen();
+    await user.press(screen.getByRole('button', { name: 'Voltar' }));
+    expect(await screen.findByLabelText('Número')).toHaveDisplayValue('1000');
+  });
+
+  it('o voltar do Android retorna à etapa anterior', async () => {
+    type BackListener = Parameters<typeof BackHandler.addEventListener>[1];
+    const handlers: BackListener[] = [];
+    const backPress = {} as Parameters<BackListener>[0];
+    jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
+      handlers.push(handler);
+      return {
+        remove: () => {
+          handlers.splice(handlers.indexOf(handler), 1);
+        },
+      };
+    });
+    const user = userEvent.setup();
+    await render(<SignUpScreen />);
+    expect(handlers).toHaveLength(0);
+    await fillPersonal(user);
+    await user.press(screen.getByRole('button', { name: 'Continuar' }));
+    await screen.findByText('Etapa 2 de 3 · Endereço');
+
+    expect(handlers).toHaveLength(1);
+    let handled: boolean | null | undefined;
+    await waitFor(() => {
+      handled = handlers[0]?.(backPress);
+    });
+    expect(handled).toBe(true);
+    expect(await screen.findByText('Etapa 1 de 3 · Dados pessoais')).toBeOnTheScreen();
+    expect(handlers).toHaveLength(0);
   });
 
   it('mostra o erro de criação e mantém os dados para nova tentativa', async () => {
