@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+  EXPO_NO_TELEMETRY: '1'
+
+jobs:
+  quality:
+    name: Lint, typecheck e testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Formatação (Prettier)
+        run: npm run format:check
+      - name: Lint (ESLint)
+        run: npm run lint
+      - name: Typecheck (todos os workspaces)
+        run: npm run typecheck
+      - name: Testes com cobertura (Jest)
+        run: npm run test:coverage
+      - name: Relatórios de cobertura
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            packages/shared/coverage
+            apps/web/coverage
+            apps/mobile/coverage
+          if-no-files-found: ignore
+          retention-days: 7
+
+  build:
+    name: Build do backoffice e bundle do app
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Configuração pública fictícia: o build só precisa das variáveis definidas.
+    env:
+      NEXT_PUBLIC_FIREBASE_API_KEY: ci
+      NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: demo-nexpay.firebaseapp.com
+      NEXT_PUBLIC_FIREBASE_PROJECT_ID: demo-nexpay
+      NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: demo-nexpay.appspot.com
+      NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: '0'
+      NEXT_PUBLIC_FIREBASE_APP_ID: '1:0:web:ci'
+      EXPO_PUBLIC_FIREBASE_API_KEY: ci
+      EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: demo-nexpay.firebaseapp.com
+      EXPO_PUBLIC_FIREBASE_PROJECT_ID: demo-nexpay
+      EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: demo-nexpay.appspot.com
+      EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: '0'
+      EXPO_PUBLIC_FIREBASE_APP_ID: '1:0:web:ci'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Build de produção do backoffice (Next.js)
+        run: npm run build -w @nexpay/web
+      - name: Bundle Android do app (Metro)
+        working-directory: apps/mobile
+        run: npx expo export --platform android --output-dir dist
+
+  seed-emulators:
+    name: Seed e reset no Firebase Emulator Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # Os emuladores de Firestore e Storage exigem Java.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - name: Seed + reset contra os emuladores
+        run: >
+          npx firebase emulators:exec --project demo-nexpay --only auth,firestore,storage
+          "npm run seed -- --demo-access && npm run seed:reset"
