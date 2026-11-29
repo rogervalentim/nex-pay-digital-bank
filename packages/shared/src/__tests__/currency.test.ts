@@ -86,6 +86,10 @@ describe('parseBRL', () => {
     },
   );
 
+  it('não retorna -0 para "-0,00"', () => {
+    expect(Object.is(parseBRL('-0,00'), 0)).toBe(true);
+  });
+
   it('retorna null para valores acima do inteiro seguro', () => {
     expect(parseBRL('99999999999999999999,00')).toBeNull();
   });

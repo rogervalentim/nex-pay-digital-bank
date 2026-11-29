@@ -83,7 +83,8 @@ export function parseBRL(input: string): Cents | null {
   const cents = reais * 100 + fraction;
 
   if (!Number.isSafeInteger(cents)) return null;
-  return sign ? -cents : cents;
+  // Evita `-0` em entradas como "-0,00".
+  return sign && cents !== 0 ? -cents : cents;
 }
 
 /**

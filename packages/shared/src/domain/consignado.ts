@@ -64,6 +64,10 @@ export function calculateAvailableMargin(
   committedInstallments: Cents = 0,
 ): Cents {
   assertCents(committedInstallments, 'committedInstallments');
+  // Valor negativo inflaria a margem acima do teto legal de 35%.
+  if (committedInstallments < 0) {
+    throw new RangeError('committedInstallments não pode ser negativo');
+  }
   return Math.max(0, calculateMaxMonthlyInstallment(monthlyIncome) - committedInstallments);
 }
 

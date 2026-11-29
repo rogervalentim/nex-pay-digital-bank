@@ -63,6 +63,20 @@ describe('margem consignável (35%)', () => {
     expect(calculateAvailableMargin(INCOME, 200_000)).toBe(0);
     expect(() => calculateAvailableMargin(INCOME, 0.5)).toThrow(RangeError);
   });
+
+  it('não permite inflar a margem com parcela comprometida negativa', () => {
+    expect(() => calculateAvailableMargin(INCOME, -50_000)).toThrow(RangeError);
+    expect(() => calculateMaxLoanAmount(INCOME, RATE, 24, -50_000)).toThrow(RangeError);
+    expect(() =>
+      simulateConsignado({
+        requestedAmount: 1_000_000,
+        installments: 24,
+        interestRateMonthly: RATE,
+        monthlyIncome: INCOME,
+        committedInstallments: -50_000,
+      }),
+    ).toThrow(RangeError);
+  });
 });
 
 describe('Tabela Price', () => {
