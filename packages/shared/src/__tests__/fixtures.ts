@@ -1,3 +1,4 @@
+import type { AuditLog } from '../types/audit';
 import type { ConsignadoRequest } from '../types/consignado';
 import type { Transaction } from '../types/transaction';
 import type { UserAccount } from '../types/user';
@@ -50,4 +51,16 @@ export const consignadoRequestFixture: ConsignadoRequest = {
   status: 'UNDER_REVIEW',
   createdAt: NOW,
   updatedAt: NOW,
+};
+
+export const auditLogFixture: AuditLog = {
+  id: 'credit-loan-1',
+  action: 'CREDIT_APPROVED',
+  targetId: 'loan-1',
+  accountId: 'user-123',
+  accountName: 'Maria da Silva',
+  analystId: 'analyst-1',
+  analystLabel: 'analista@nexpay.dev',
+  amount: 1_000_000,
+  createdAt: NOW,
 };
