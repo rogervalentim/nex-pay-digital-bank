@@ -1,0 +1,25 @@
+{
+  "name": "@nexpay/seed",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Seed e reset dos dados de demonstração NexPay (Firebase Admin SDK)",
+  "type": "module",
+  "scripts": {
+    "seed": "tsx src/cli.ts seed",
+    "reset": "tsx src/cli.ts reset",
+    "typecheck": "tsc --noEmit",
+    "test": "jest",
+    "test:coverage": "jest --coverage"
+  },
+  "dependencies": {
+    "@nexpay/shared": "*",
+    "firebase-admin": "^14.5.1"
+  },
+  "devDependencies": {
+    "@jest/globals": "^30.5.2",
+    "@types/node": "^24.19.4",
+    "jest": "^30.5.2",
+    "ts-jest": "^29.4.15",
+    "tsx": "^4.23.15"
+  }
+}
