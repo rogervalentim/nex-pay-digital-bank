@@ -12,6 +12,7 @@ out/
 .expo/
 web-build/
 *.tsbuildinfo
+next-env.d.ts
 
 # Testes
 coverage/

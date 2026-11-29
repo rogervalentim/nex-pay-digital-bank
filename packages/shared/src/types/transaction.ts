@@ -1,6 +1,7 @@
 import type { Cents, ISODateString } from './common';
 
-export type TransactionType = 'PIX_IN' | 'PIX_OUT' | 'CONSIGNADO_CREDIT';
+/** `KYC_BONUS`: bônus de abertura creditado na aprovação do KYC. */
+export type TransactionType = 'PIX_IN' | 'PIX_OUT' | 'CONSIGNADO_CREDIT' | 'KYC_BONUS';
 
 export interface Transaction {
   id: string;

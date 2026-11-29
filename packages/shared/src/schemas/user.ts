@@ -82,18 +82,23 @@ export const onboardingSchema = onboardingPersonalDataSchema.extend({
 
 // ─────────────────────── Decisão de KYC ─────────────────────────
 
+/** Formulário de reprovação de KYC (motivo obrigatório). */
+export const kycRejectionSchema = z.object({
+  rejectionReason: z
+    .string()
+    .trim()
+    .min(10, 'Descreva o motivo da reprovação (mín. 10 caracteres)')
+    .max(500, 'Máximo de 500 caracteres'),
+});
+
 /** Decisão do analista: reprovação exige motivo. */
 export const kycDecisionSchema = z.discriminatedUnion('decision', [
   z.object({ decision: z.literal('APPROVED') }),
-  z.object({
-    decision: z.literal('REJECTED'),
-    rejectionReason: z
-      .string()
-      .trim()
-      .min(10, 'Descreva o motivo da reprovação (mín. 10 caracteres)')
-      .max(500),
-  }),
+  kycRejectionSchema.extend({ decision: z.literal('REJECTED') }),
 ]);
+
+export type KycRejectionInput = z.input<typeof kycRejectionSchema>;
+export type KycRejection = z.output<typeof kycRejectionSchema>;
 
 export type OnboardingPersonalDataInput = z.input<typeof onboardingPersonalDataSchema>;
 export type OnboardingPersonalData = z.output<typeof onboardingPersonalDataSchema>;

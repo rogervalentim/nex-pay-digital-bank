@@ -11,6 +11,7 @@ const TRANSACTION_DIRECTION: Readonly<Record<TransactionType, 1 | -1>> = {
   PIX_IN: 1,
   PIX_OUT: -1,
   CONSIGNADO_CREDIT: 1,
+  KYC_BONUS: 1,
 };
 
 export function isCreditTransaction(type: TransactionType): boolean {

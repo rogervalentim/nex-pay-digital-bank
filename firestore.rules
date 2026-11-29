@@ -1,0 +1,206 @@
+rules_version = '2';
+
+// Regras de segurança do Cloud Firestore — NexPay.
+//
+// Perfis:
+// - Cliente (app mobile): usuário autenticado; acessa apenas os próprios dados.
+// - Analista (backoffice): custom claim `role == "analyst"` (definida via Admin SDK)
+//   ou sessão anônima do "Acesso Demo Rápido", válida somente enquanto o documento
+//   config/demo tiver `enabled == true` (permite desligar o modo demo sem deploy).
+//
+// Decisões do backoffice usam IDs determinísticos e são validadas com
+// existsAfter()/getAfter(): status, saldo, lançamento e auditoria precisam ser
+// gravados na mesma transação, e cada decisão só pode acontecer uma vez.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ───────────────────────── Funções auxiliares ─────────────────────────
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function docPath(collectionName, id) {
+      return /databases/$(database)/documents/$(collectionName)/$(id);
+    }
+
+    function isAnalyst() {
+      return signedIn() && (
+        request.auth.token.role == 'analyst'
+        || (request.auth.token.firebase.sign_in_provider == 'anonymous'
+            && get(docPath('config', 'demo')).data.enabled == true)
+      );
+    }
+
+    function changedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    function isIsoDate(value) {
+      return value is string && value.matches('^\\d{4}-\\d{2}-\\d{2}T.*');
+    }
+
+    function auditWrittenAfter(auditId, action) {
+      return getAfter(docPath('audit_logs', auditId)).data.action == action;
+    }
+
+    // ─────────────────────────────── Config ───────────────────────────────
+
+    match /config/{configId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // ─────────────────────────────── Usuários ─────────────────────────────
+
+    // KYC aprovado: libera a conta e credita exatamente o bônus de R$ 100,00.
+    function kycApproval(uid) {
+      return resource.data.accountStatus == 'PENDING_KYC'
+        && request.resource.data.accountStatus == 'APPROVED'
+        && changedOnly(['accountStatus', 'balance', 'updatedAt'])
+        && resource.data.kycDocumentUrl is string
+        && request.resource.data.balance == resource.data.balance + 10000
+        && isIsoDate(request.resource.data.updatedAt)
+        && existsAfter(docPath('transactions', 'kyc-bonus-' + uid))
+        && auditWrittenAfter('kyc-' + uid, 'KYC_APPROVED');
+    }
+
+    // KYC reprovado: motivo obrigatório, saldo intocado.
+    function kycRejection(uid) {
+      return resource.data.accountStatus == 'PENDING_KYC'
+        && request.resource.data.accountStatus == 'REJECTED'
+        && changedOnly(['accountStatus', 'rejectionReason', 'updatedAt'])
+        && request.resource.data.rejectionReason is string
+        && request.resource.data.rejectionReason.size() >= 10
+        && request.resource.data.rejectionReason.size() <= 500
+        && isIsoDate(request.resource.data.updatedAt)
+        && auditWrittenAfter('kyc-' + uid, 'KYC_REJECTED');
+    }
+
+    // Crédito de consignado: apenas incremento de saldo em conta aprovada.
+    // O vínculo valor ↔ proposta é verificado na criação do lançamento (consignadoCredit).
+    function consignadoDisbursement() {
+      return resource.data.accountStatus == 'APPROVED'
+        && changedOnly(['balance', 'updatedAt'])
+        && request.resource.data.balance > resource.data.balance
+        && isIsoDate(request.resource.data.updatedAt);
+    }
+
+    // Cliente anexa o documento KYC enquanto a conta está pendente (Fase 3).
+    function ownerDocumentUpload(uid) {
+      return isOwner(uid)
+        && resource.data.accountStatus == 'PENDING_KYC'
+        && changedOnly(['kycDocumentUrl', 'updatedAt'])
+        && request.resource.data.kycDocumentUrl is string;
+    }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAnalyst();
+
+      // Cadastro inicial (Fase 3): sempre pendente e com saldo zerado.
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.accountStatus == 'PENDING_KYC'
+        && request.resource.data.balance == 0
+        && !('rejectionReason' in request.resource.data)
+        && !('kycDocumentUrl' in request.resource.data);
+
+      allow update: if (isAnalyst()
+          && (kycApproval(uid) || kycRejection(uid) || consignadoDisbursement()))
+        || ownerDocumentUpload(uid);
+
+      allow delete: if false;
+    }
+
+    // ──────────────────────────── Lançamentos ─────────────────────────────
+
+    function kycBonusCredit(txId) {
+      let data = request.resource.data;
+      return data.type == 'KYC_BONUS'
+        && txId == 'kyc-bonus-' + data.accountId
+        && data.amount == 10000
+        && get(docPath('users', data.accountId)).data.accountStatus == 'PENDING_KYC'
+        && getAfter(docPath('users', data.accountId)).data.accountStatus == 'APPROVED';
+    }
+
+    function consignadoCredit(txId) {
+      let data = request.resource.data;
+      let requestId = txId.replace('^consignado-', '');
+      let before = get(docPath('consignado_requests', requestId)).data;
+      return data.type == 'CONSIGNADO_CREDIT'
+        && txId.matches('^consignado-.+$')
+        && before.status == 'UNDER_REVIEW'
+        && getAfter(docPath('consignado_requests', requestId)).data.status == 'APPROVED'
+        && data.accountId == before.accountId
+        && data.amount == before.requestedAmount
+        && getAfter(docPath('users', data.accountId)).data.balance
+          == get(docPath('users', data.accountId)).data.balance + data.amount;
+    }
+
+    match /transactions/{txId} {
+      allow read: if isAnalyst()
+        || (signedIn() && resource.data.accountId == request.auth.uid);
+
+      // Lançamentos do backoffice. Pix (PIX_IN/PIX_OUT) será liberado na Fase 3.
+      allow create: if isAnalyst()
+        && request.resource.data.id == txId
+        && isIsoDate(request.resource.data.createdAt)
+        && (kycBonusCredit(txId) || consignadoCredit(txId));
+
+      allow update, delete: if false;
+    }
+
+    // ─────────────────────── Propostas de consignado ───────────────────────
+
+    match /consignado_requests/{requestId} {
+      allow read: if isAnalyst()
+        || (signedIn() && resource.data.accountId == request.auth.uid);
+
+      // Envio pelo app (Fase 3 refinará a validação de margem no servidor).
+      allow create: if signedIn()
+        && request.resource.data.id == requestId
+        && request.resource.data.accountId == request.auth.uid
+        && request.resource.data.status == 'UNDER_REVIEW'
+        && !('reviewedBy' in request.resource.data);
+
+      allow update: if isAnalyst()
+        && resource.data.status == 'UNDER_REVIEW'
+        && changedOnly(['status', 'reviewedBy', 'reviewNotes', 'updatedAt'])
+        && request.resource.data.reviewedBy == request.auth.uid
+        && isIsoDate(request.resource.data.updatedAt)
+        && (
+          (request.resource.data.status == 'APPROVED'
+            && existsAfter(docPath('transactions', 'consignado-' + requestId))
+            && auditWrittenAfter('credit-' + requestId, 'CREDIT_APPROVED'))
+          || (request.resource.data.status == 'REJECTED'
+            && request.resource.data.reviewNotes is string
+            && request.resource.data.reviewNotes.size() >= 10
+            && auditWrittenAfter('credit-' + requestId, 'CREDIT_REJECTED'))
+        );
+
+      allow delete: if false;
+    }
+
+    // ───────────────────────────── Auditoria ──────────────────────────────
+
+    // Imutável: apenas criação, uma única vez por decisão (ID determinístico).
+    match /audit_logs/{logId} {
+      allow read: if isAnalyst();
+
+      allow create: if isAnalyst()
+        && request.resource.data.id == logId
+        && request.resource.data.analystId == request.auth.uid
+        && request.resource.data.action in
+          ['KYC_APPROVED', 'KYC_REJECTED', 'CREDIT_APPROVED', 'CREDIT_REJECTED']
+        && isIsoDate(request.resource.data.createdAt)
+        && (logId == 'kyc-' + request.resource.data.targetId
+          || logId == 'credit-' + request.resource.data.targetId);
+
+      allow update, delete: if false;
+    }
+  }
+}

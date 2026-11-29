@@ -1,0 +1,27 @@
+rules_version = '2';
+
+// Regras do Firebase Storage — documentos de KYC.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAnalyst() {
+      return request.auth != null && (
+        request.auth.token.role == 'analyst'
+        || (request.auth.token.firebase.sign_in_provider == 'anonymous'
+            && firestore.get(/databases/(default)/documents/config/demo).data.enabled == true)
+      );
+    }
+
+    // kyc/{uid}/{arquivo}: o cliente envia; o próprio cliente e analistas leem.
+    match /kyc/{uid}/{fileName} {
+      allow read: if (request.auth != null && request.auth.uid == uid) || isAnalyst();
+
+      allow create, update: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)|application/pdf');
+
+      allow delete: if false;
+    }
+  }
+}

@@ -6,7 +6,12 @@ import type { Transaction } from '../types/transaction';
 import { parsePixKey, validatePixTransfer, type PixTransferInput } from '../domain/pix';
 import { isoDateTimeSchema, positiveCentsSchema } from './common';
 
-export const transactionTypeSchema = z.enum(['PIX_IN', 'PIX_OUT', 'CONSIGNADO_CREDIT']);
+export const transactionTypeSchema = z.enum([
+  'PIX_IN',
+  'PIX_OUT',
+  'CONSIGNADO_CREDIT',
+  'KYC_BONUS',
+]);
 
 /** Validação do documento `transactions/{id}` no Firestore. */
 export const transactionSchema = z.object({

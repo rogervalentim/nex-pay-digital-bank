@@ -63,21 +63,30 @@ export function createConsignadoProposalSchema(context: ConsignadoProposalSchema
   });
 }
 
+/** Formulário de aprovação de crédito (observação opcional). */
+export const creditApprovalSchema = z.object({
+  reviewNotes: z.string().trim().max(1000, 'Máximo de 1000 caracteres').optional(),
+});
+
+/** Formulário de reprovação de crédito (justificativa obrigatória). */
+export const creditRejectionSchema = z.object({
+  reviewNotes: z
+    .string()
+    .trim()
+    .min(10, 'Descreva o motivo da reprovação (mín. 10 caracteres)')
+    .max(1000, 'Máximo de 1000 caracteres'),
+});
+
 /** Decisão do analista na mesa de crédito: reprovação exige justificativa. */
 export const creditDecisionSchema = z.discriminatedUnion('decision', [
-  z.object({
-    decision: z.literal('APPROVED'),
-    reviewNotes: z.string().trim().max(1000).optional(),
-  }),
-  z.object({
-    decision: z.literal('REJECTED'),
-    reviewNotes: z
-      .string()
-      .trim()
-      .min(10, 'Descreva o motivo da reprovação (mín. 10 caracteres)')
-      .max(1000),
-  }),
+  creditApprovalSchema.extend({ decision: z.literal('APPROVED') }),
+  creditRejectionSchema.extend({ decision: z.literal('REJECTED') }),
 ]);
+
+export type CreditApprovalInput = z.input<typeof creditApprovalSchema>;
+export type CreditApproval = z.output<typeof creditApprovalSchema>;
+export type CreditRejectionInput = z.input<typeof creditRejectionSchema>;
+export type CreditRejection = z.output<typeof creditRejectionSchema>;
 
 export type ConsignadoProposalFormData = z.output<typeof consignadoProposalFormSchema>;
 export type CreditDecision = z.output<typeof creditDecisionSchema>;
