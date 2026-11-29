@@ -2,7 +2,15 @@ import type { Cents, Result } from '../types/common';
 import type { ParsedPixKey, PixKeyType } from '../types/pix';
 import type { AccountStatus } from '../types/user';
 import { isValidCents } from './currency';
-import { isValidCNPJ, isValidCPF, onlyDigits, sanitizeCNPJ } from './documents';
+import {
+  formatCNPJ,
+  formatCPF,
+  isValidCNPJ,
+  isValidCPF,
+  maskCPF,
+  onlyDigits,
+  sanitizeCNPJ,
+} from './documents';
 
 /**
  * Validação de chaves Pix e regras de transferência.
@@ -67,6 +75,28 @@ export function isValidPixKeyOfType(rawKey: string, expected: PixKeyType): boole
 }
 
 // ─────────────────────── Transferência Pix ──────────────────────
+
+/**
+ * Exibição de uma chave já normalizada. Com `{ masked: true }`, o CPF é parcialmente
+ * ocultado (padrão de comprovantes Pix).
+ */
+export function formatPixKey(key: ParsedPixKey, options: { masked?: boolean } = {}): string {
+  switch (key.type) {
+    case 'CPF':
+      return options.masked ? maskCPF(key.value) : formatCPF(key.value);
+    case 'CNPJ':
+      return formatCNPJ(key.value);
+    case 'PHONE': {
+      const national = key.value.slice(3);
+      const ddd = national.slice(0, 2);
+      const number = national.slice(2);
+      const split = number.length - 4;
+      return `+55 (${ddd}) ${number.slice(0, split)}-${number.slice(split)}`;
+    }
+    default:
+      return key.value;
+  }
+}
 
 export type PixTransferErrorCode =
   | 'ACCOUNT_NOT_APPROVED'

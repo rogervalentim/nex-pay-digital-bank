@@ -50,6 +50,7 @@ export const userAccountSchema = z.object({
   rejectionReason: z.string().trim().min(1).optional(),
   balance: centsSchema,
   lastCreditTransactionId: z.string().min(1).optional(),
+  lastDebitTransactionId: z.string().min(1).optional(),
   monthlyIncome: centsSchema,
   createdAt: isoDateTimeSchema,
   updatedAt: isoDateTimeSchema,

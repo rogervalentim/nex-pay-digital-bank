@@ -11,6 +11,9 @@ build/
 out/
 .expo/
 web-build/
+# Projetos nativos gerados por `expo prebuild`
+apps/mobile/android/
+apps/mobile/ios/
 *.tsbuildinfo
 next-env.d.ts
 
@@ -24,6 +27,11 @@ coverage/
 google-services.json
 GoogleService-Info.plist
 serviceAccountKey*.json
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
 
 # Firebase
 .firebase/

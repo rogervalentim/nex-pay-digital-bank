@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "NexPay",
+    "slug": "nexpay",
+    "scheme": "nexpay",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "bundleIdentifier": "dev.nexpay.app",
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSCameraUsageDescription": "A NexPay usa a câmera para fotografar seu documento de identificação.",
+        "NSPhotoLibraryUsageDescription": "A NexPay acessa suas fotos para enviar o documento de identificação."
+      }
+    },
+    "android": {
+      "package": "dev.nexpay.app",
+      "permissions": ["android.permission.CAMERA"]
+    },
+    "plugins": [
+      "expo-router",
+      ["expo-splash-screen", { "backgroundColor": "#0B3B8C", "imageWidth": 120 }],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "A NexPay acessa suas fotos para enviar o documento de identificação.",
+          "cameraPermission": "A NexPay usa a câmera para fotografar seu documento de identificação."
+        }
+      ]
+    ],
+    "experiments": { "typedRoutes": true }
+  }
+}

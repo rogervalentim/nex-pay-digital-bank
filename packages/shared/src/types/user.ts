@@ -34,6 +34,11 @@ export interface UserAccount {
    * do Firestore exigir que todo aumento de saldo corresponda a um lançamento novo.
    */
   lastCreditTransactionId?: string;
+  /**
+   * Último Pix enviado debitado do saldo. Permite às regras do Firestore exigir que
+   * toda redução de saldo corresponda a um lançamento PIX_OUT novo.
+   */
+  lastDebitTransactionId?: string;
   /** Renda/benefício declarado em centavos. */
   monthlyIncome: Cents;
   createdAt: ISODateString;

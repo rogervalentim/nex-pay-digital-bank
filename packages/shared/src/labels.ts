@@ -1,5 +1,6 @@
 import type { AuditAction } from './types/audit';
 import type { LoanStatus } from './types/consignado';
+import type { PixKeyType } from './types/pix';
 import type { TransactionType } from './types/transaction';
 import type { AccountStatus } from './types/user';
 
@@ -22,6 +23,14 @@ export const TRANSACTION_TYPE_LABELS: Readonly<Record<TransactionType, string>> 
   PIX_OUT: 'Pix enviado',
   CONSIGNADO_CREDIT: 'Crédito consignado',
   KYC_BONUS: 'Bônus de abertura',
+};
+
+export const PIX_KEY_TYPE_LABELS: Readonly<Record<PixKeyType, string>> = {
+  CPF: 'CPF',
+  CNPJ: 'CNPJ',
+  EMAIL: 'E-mail',
+  PHONE: 'Celular',
+  EVP: 'Chave aleatória',
 };
 
 export const AUDIT_ACTION_LABELS: Readonly<Record<AuditAction, string>> = {

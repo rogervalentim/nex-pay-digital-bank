@@ -17,6 +17,8 @@ export default defineConfig(
       '**/.expo/**',
       '**/coverage/**',
       '**/next-env.d.ts',
+      'apps/mobile/android/**',
+      'apps/mobile/ios/**',
     ],
   },
   js.configs.recommended,
@@ -47,6 +49,17 @@ export default defineConfig(
     settings: { next: { rootDir: 'apps/web' } },
     rules: {
       // Handlers async em JSX (ex: onSubmit={handleSubmit(...)}) são o padrão no React.
+      '@typescript-eslint/no-misused-promises': [
+        'error',
+        { checksVoidReturn: { attributes: false } },
+      ],
+    },
+  },
+  {
+    files: ['apps/mobile/**/*.{ts,tsx}'],
+    extends: [reactHooks.configs.flat['recommended-latest']],
+    languageOptions: { globals: { ...globals.browser, __DEV__: 'readonly' } },
+    rules: {
       '@typescript-eslint/no-misused-promises': [
         'error',
         { checksVoidReturn: { attributes: false } },

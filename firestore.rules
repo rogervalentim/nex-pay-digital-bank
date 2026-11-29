@@ -108,7 +108,24 @@ service cloud.firestore {
         && isIsoDate(request.resource.data.updatedAt);
     }
 
-    // Cliente anexa o documento KYC enquanto a conta está pendente (Fase 3).
+    // Pix enviado pelo titular: a redução de saldo precisa ser exatamente o valor de um
+    // lançamento PIX_OUT novo, criado na mesma transação, sem deixar o saldo negativo.
+    function ownerPixDebit(uid) {
+      let txId = request.resource.data.lastDebitTransactionId;
+      let txPath = docPath('transactions', txId);
+      return isOwner(uid)
+        && resource.data.accountStatus == 'APPROVED'
+        && changedOnly(['balance', 'lastDebitTransactionId', 'updatedAt'])
+        && txId is string
+        && !exists(txPath)
+        && getAfter(txPath).data.type == 'PIX_OUT'
+        && getAfter(txPath).data.accountId == uid
+        && request.resource.data.balance == resource.data.balance - getAfter(txPath).data.amount
+        && request.resource.data.balance >= 0
+        && isIsoDate(request.resource.data.updatedAt);
+    }
+
+    // Cliente anexa o documento KYC enquanto a conta está pendente.
     function ownerDocumentUpload(uid) {
       return isOwner(uid)
         && resource.data.accountStatus == 'PENDING_KYC'
@@ -119,18 +136,25 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if isOwner(uid) || isAnalyst();
 
-      // Cadastro inicial (Fase 3): sempre pendente e com saldo zerado.
+      // Cadastro inicial pelo app: sempre pendente, saldo zerado e e-mail da sessão.
       allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly([
+          'uid', 'fullName', 'cpf', 'email', 'phone', 'address', 'accountStatus',
+          'balance', 'monthlyIncome', 'createdAt', 'updatedAt'])
         && request.resource.data.uid == uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.cpf is string
+        && request.resource.data.cpf.matches('^[0-9]{11}$')
         && request.resource.data.accountStatus == 'PENDING_KYC'
         && request.resource.data.balance == 0
-        && !('rejectionReason' in request.resource.data)
-        && !('kycDocumentUrl' in request.resource.data)
-        && !('lastCreditTransactionId' in request.resource.data);
+        && request.resource.data.monthlyIncome is int
+        && request.resource.data.monthlyIncome > 0
+        && isIsoDate(request.resource.data.createdAt);
 
       allow update: if (isAnalyst()
           && (kycApproval(uid) || kycRejection(uid) || consignadoDisbursement(uid)))
-        || ownerDocumentUpload(uid);
+        || ownerDocumentUpload(uid)
+        || ownerPixDebit(uid);
 
       allow delete: if false;
     }
@@ -160,31 +184,69 @@ service cloud.firestore {
           == get(docPath('users', data.accountId)).data.balance + data.amount;
     }
 
+    // Pix enviado: lançamento do próprio titular, vinculado ao débito da mesma transação.
+    function pixOutDebit(txId) {
+      let data = request.resource.data;
+      let userPath = docPath('users', request.auth.uid);
+      return data.keys().hasOnly(
+          ['id', 'accountId', 'type', 'amount', 'description', 'pixKey', 'createdAt'])
+        && data.type == 'PIX_OUT'
+        && data.accountId == request.auth.uid
+        && data.amount is int
+        && data.amount > 0
+        && data.pixKey is string
+        && data.pixKey.size() <= 77
+        && data.description is string
+        && data.description.size() <= 140
+        && getAfter(userPath).data.lastDebitTransactionId == txId
+        && getAfter(userPath).data.balance == get(userPath).data.balance - data.amount;
+    }
+
     match /transactions/{txId} {
       allow read: if isAnalyst()
         || (signedIn() && resource.data.accountId == request.auth.uid);
 
-      // Lançamentos do backoffice. Pix (PIX_IN/PIX_OUT) será liberado na Fase 3.
-      allow create: if isAnalyst()
-        && request.resource.data.id == txId
+      // Backoffice: bônus de KYC e crédito consignado. App: Pix enviado (PIX_OUT).
+      // PIX_IN não é criado por clientes (exigiria creditar a conta de terceiros).
+      allow create: if request.resource.data.id == txId
         && isIsoDate(request.resource.data.createdAt)
-        && (kycBonusCredit(txId) || consignadoCredit(txId));
+        && ((isAnalyst() && (kycBonusCredit(txId) || consignadoCredit(txId)))
+          || (signedIn() && pixOutDebit(txId)));
 
       allow update, delete: if false;
     }
 
     // ─────────────────────── Propostas de consignado ───────────────────────
 
+    function proposalIsValid(requestId) {
+      let data = request.resource.data;
+      let user = get(docPath('users', request.auth.uid)).data;
+      return data.keys().hasOnly([
+          'id', 'accountId', 'userName', 'userCpf', 'requestedAmount', 'installments',
+          'monthlyInstallmentAmount', 'interestRateMonthly', 'status', 'createdAt', 'updatedAt'])
+        && data.id == requestId
+        && data.accountId == request.auth.uid
+        && data.status == 'UNDER_REVIEW'
+        && user.accountStatus == 'APPROVED'
+        && data.userName == user.fullName
+        && data.userCpf == user.cpf
+        && data.installments in [12, 24, 36, 48, 60, 72]
+        && data.interestRateMonthly == 0.018
+        && data.requestedAmount is int
+        && data.requestedAmount >= 50000
+        && data.monthlyInstallmentAmount is int
+        && data.monthlyInstallmentAmount > 0
+        && data.monthlyInstallmentAmount * 100 <= user.monthlyIncome * 35
+        && isIsoDate(data.createdAt);
+    }
+
     match /consignado_requests/{requestId} {
       allow read: if isAnalyst()
         || (signedIn() && resource.data.accountId == request.auth.uid);
 
-      // Envio pelo app (Fase 3 refinará a validação de margem no servidor).
-      allow create: if signedIn()
-        && request.resource.data.id == requestId
-        && request.resource.data.accountId == request.auth.uid
-        && request.resource.data.status == 'UNDER_REVIEW'
-        && !('reviewedBy' in request.resource.data);
+      // Envio pelo app. A parcela respeita 35% da renda declarada; a margem já
+      // comprometida e a parcela Price exata são revalidadas pelo backoffice na aprovação.
+      allow create: if signedIn() && proposalIsValid(requestId);
 
       allow update: if isAnalyst()
         && resource.data.status == 'UNDER_REVIEW'
