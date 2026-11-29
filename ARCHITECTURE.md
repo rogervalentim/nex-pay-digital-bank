@@ -51,6 +51,8 @@ nexpay-ecosystem/
 │       │   ├── schemas/           # Validações Zod (CPF, CEP, Pix, Proposta)
 │       │   ├── domain/            # Regras financeiras puras (Tabela Price, margem, saldo)
 │       │   └── __tests__/         # Testes unitários das regras de negócio
+├── tools/
+│   └── seed/                      # Seed e reset de dados demo (Firebase Admin SDK)
 ├── package.json                   # Configuração de Workspaces
 └── ARCHITECTURE.md                # Especificação técnica do sistema
 ```
