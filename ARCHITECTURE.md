@@ -76,10 +76,11 @@ export interface UserAccount {
     city: string;
     state: string;
   };
-  kycDocumentUrl?: string;
+  kycDocumentUrl?: string; // URL de download do Storage em kyc/{uid}/{arquivo}
   accountStatus: AccountStatus;
   rejectionReason?: string;
   balance: number; // Em centavos (ex: 150000 = R$ 1.500,00)
+  lastCreditTransactionId?: string; // Último lançamento CONSIGNADO_CREDIT aplicado ao saldo
   monthlyIncome: number; // Renda/benefício declarado em centavos
   createdAt: string;
   updatedAt: string;
@@ -88,7 +89,7 @@ export interface UserAccount {
 
 ### Coleção: `transactions`
 ```ts
-export type TransactionType = 'PIX_IN' | 'PIX_OUT' | 'CONSIGNADO_CREDIT';
+export type TransactionType = 'PIX_IN' | 'PIX_OUT' | 'CONSIGNADO_CREDIT' | 'KYC_BONUS';
 
 export interface Transaction {
   id: string;
@@ -123,15 +124,57 @@ export interface ConsignadoRequest {
 }
 ```
 
+### Coleção: `audit_logs`
+Histórico imutável das decisões do backoffice (somente criação; sem edição ou exclusão).
+```ts
+export type AuditAction = 'KYC_APPROVED' | 'KYC_REJECTED' | 'CREDIT_APPROVED' | 'CREDIT_REJECTED';
+
+export interface AuditLog {
+  id: string; // kyc-{uid} ou credit-{requestId}
+  action: AuditAction;
+  targetId: string; // uid da conta (KYC) ou id da proposta (crédito)
+  accountId: string;
+  accountName: string;
+  analystId: string; // uid do analista autenticado
+  analystLabel: string; // E-mail do analista ou "Acesso Demo"
+  amount?: number; // Em centavos (bônus ou crédito liberado)
+  notes?: string; // Motivo da reprovação ou observação da análise
+  createdAt: string;
+}
+```
+
+### Documento: `config/demo`
+```ts
+{ enabled: boolean } // Habilita no servidor o "Acesso Demo Rápido" (login anônimo com perfil de analista)
+```
+
+### Identificadores determinísticos
+Cada decisão grava documentos com IDs fixos, o que impede decisões duplicadas e permite às regras de segurança verificar a transação completa:
+
+| Decisão | Lançamento | Auditoria |
+|---|---|---|
+| KYC aprovado | `transactions/kyc-bonus-{uid}` (`KYC_BONUS`) | `audit_logs/kyc-{uid}` |
+| KYC reprovado | — | `audit_logs/kyc-{uid}` |
+| Crédito aprovado | `transactions/consignado-{requestId}` (`CONSIGNADO_CREDIT`) | `audit_logs/credit-{requestId}` |
+| Crédito reprovado | — | `audit_logs/credit-{requestId}` |
+
 ---
 
 ## 5. Regras de Negócio & Consistência
 
 1. **Onboarding & KYC:** Contas recém-criadas iniciam com status `PENDING_KYC` e saldo zerado. A aprovação no backoffice libera a conta e credita um bônus inicial de abertura (`R$ 100,00`).
+   * A aprovação é atômica: status `APPROVED`, incremento do saldo, lançamento `KYC_BONUS` no extrato e registro em `audit_logs`. A reprovação grava o motivo obrigatório (10 a 500 caracteres) e a auditoria.
+   * O documento fica no Storage em `kyc/{uid}/{arquivo}` (imagem JPEG/PNG/WebP ou PDF, até 10 MB), é imutável após o envio e só pode ser enviado enquanto a conta está `PENDING_KYC`. O backoffice só exibe URLs do bucket do projeto na pasta do próprio titular.
 2. **Transferências Pix:** Validam formato da chave, valor positivo e disponibilidade de saldo no pacote compartilhado antes da persistência.
 3. **Crédito Consignado & Atomicidade:**
    * A parcela mensal máxima permitida não pode ultrapassar **35% da renda mensal declarada** (margem consignável), calculada via **Tabela Price**.
    * A aprovação de crédito no portal Web executa uma transação atômica (`runTransaction`) no Firestore, garantindo que a atualização do status da proposta (`APPROVED`), o incremento do saldo do cliente (`balance`) e a geração do lançamento no extrato (`CONSIGNADO_CREDIT`) ocorram de forma indivisível.
+   * A mesma transação registra a decisão em `audit_logs` e grava `lastCreditTransactionId` na conta. As regras do Firestore só aceitam aumento de saldo que corresponda exatamente a um lançamento novo criado na mesma transação.
+   * **Limitação conhecida:** a margem já comprometida é calculada pelo cliente Web antes da transação e não é revalidada pelas regras de segurança. A garantia definitiva (inclusive contra aprovações simultâneas da mesma conta) exige mover a aprovação para uma Cloud Function.
+4. **Auditoria:** todo registro de `audit_logs` precisa acompanhar a decisão que descreve (o alvo muda do estado pendente para o estado da ação na mesma transação) e é imutável.
+5. **Perfis de acesso ao backoffice:**
+   * **Analista:** usuário do Firebase Auth com custom claim `role: "analyst"`, atribuída via Admin SDK.
+   * **Acesso Demo Rápido:** login anônimo tratado como analista somente quando `NEXT_PUBLIC_DEMO_ACCESS_ENABLED=true` (botão na tela) **e** `config/demo { enabled: true }` (regras do servidor). Como qualquer pessoa pode criar uma sessão anônima, o modo demo deve ser usado **apenas em um projeto Firebase de demonstração, com dados fictícios**.
 
 ---
 
@@ -161,5 +204,5 @@ export interface ConsignadoRequest {
 
 ### Fase 4 — CI/CD & Documentação
 * Workflow do GitHub Actions (`.github/workflows/ci.yml`) executando `typecheck` e `jest` em todos os workspaces.
-* Script de seed e reset de dados demo para demonstrações.
+* Script de seed e reset de dados demo para demonstrações (inclui a custom claim `role: "analyst"` dos analistas e o documento `config/demo`).
 * Documentação operacional completa no `README.md`.
