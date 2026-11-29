@@ -45,6 +45,7 @@ jobs:
             packages/shared/coverage
             apps/web/coverage
             apps/mobile/coverage
+            tools/seed/coverage
           if-no-files-found: ignore
           retention-days: 7
 
