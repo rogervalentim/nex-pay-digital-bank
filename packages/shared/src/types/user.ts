@@ -29,6 +29,11 @@ export interface UserAccount {
   rejectionReason?: string;
   /** Saldo em centavos. */
   balance: Cents;
+  /**
+   * Último lançamento de crédito consignado aplicado ao saldo. Permite às regras
+   * do Firestore exigir que todo aumento de saldo corresponda a um lançamento novo.
+   */
+  lastCreditTransactionId?: string;
   /** Renda/benefício declarado em centavos. */
   monthlyIncome: Cents;
   createdAt: ISODateString;

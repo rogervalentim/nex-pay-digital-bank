@@ -6,6 +6,17 @@ import type { Analyst } from '@/components/providers/auth-provider';
 
 export const NOW = '2026-11-28T15:30:00.000Z';
 
+export const STORAGE_BUCKET = 'demo-nexpay.appspot.com';
+
+/** URL de download no formato do Firebase Storage. */
+export function kycDocumentUrl(
+  uid = 'user-123',
+  fileName = 'documento.jpg',
+  origin = 'https://firebasestorage.googleapis.com',
+): string {
+  return `${origin}/v0/b/${STORAGE_BUCKET}/o/kyc%2F${uid}%2F${fileName}?alt=media&token=abc-123`;
+}
+
 export const analyst: Analyst = { uid: 'analyst-1', label: 'analista@nexpay.dev', isDemo: false };
 
 export const pendingAccount: UserAccount = {
@@ -22,7 +33,7 @@ export const pendingAccount: UserAccount = {
     city: 'São Paulo',
     state: 'SP',
   },
-  kycDocumentUrl: 'https://storage.example.com/kyc/user-123.jpg',
+  kycDocumentUrl: kycDocumentUrl(),
   accountStatus: 'PENDING_KYC',
   balance: 0,
   monthlyIncome: 300_000,

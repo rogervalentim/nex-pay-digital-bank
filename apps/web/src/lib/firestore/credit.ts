@@ -149,6 +149,7 @@ export async function approveConsignado(
     });
     tx.update(accountRef, {
       balance: applyTransaction(account.balance, credit),
+      lastCreditTransactionId: credit.id,
       updatedAt: now,
     });
     tx.set(doc(db, COLLECTIONS.transactions, credit.id), credit);

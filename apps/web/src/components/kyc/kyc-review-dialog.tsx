@@ -3,11 +3,15 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   checkKycApprovable,
+  FIREBASE_STORAGE_EMULATOR_ORIGINS,
+  FIREBASE_STORAGE_ORIGIN,
   formatBRL,
   formatCEP,
   formatCPF,
   KYC_APPROVAL_BONUS_CENTS,
   kycRejectionSchema,
+  parseKycDocumentUrl,
+  type KycDocumentRef,
   type KycRejection,
   type KycRejectionInput,
   type UserAccount,
@@ -32,34 +36,55 @@ import {
 import { Alert, Spinner } from '@/components/ui/feedback';
 import { Textarea } from '@/components/ui/input';
 import { FieldError, Label } from '@/components/ui/label';
+import { readClientEnv } from '@/lib/env';
 import { toUserMessage } from '@/lib/errors';
 import { getFirebase } from '@/lib/firebase';
 import { approveKyc, rejectKyc } from '@/lib/firestore/kyc';
 import { formatDateTime } from '@/lib/format';
 
-function isPdf(url: string): boolean {
-  try {
-    return new URL(url).pathname.toLowerCase().endsWith('.pdf');
-  } catch {
-    return false;
-  }
+type KycDocumentState =
+  | { status: 'missing' }
+  | { status: 'invalid' }
+  | { status: 'valid'; url: string; ref: KycDocumentRef };
+
+/**
+ * A URL do documento é gravada pelo cliente: só é exibida se apontar para o
+ * bucket do projeto, na pasta kyc/{uid} do próprio titular.
+ */
+function resolveKycDocument(account: UserAccount): KycDocumentState {
+  const url = account.kycDocumentUrl;
+  if (!url) return { status: 'missing' };
+  const config = readClientEnv();
+  if (!config.ok) return { status: 'invalid' };
+  const ref = parseKycDocumentUrl(url, {
+    bucket: config.env.firebase.storageBucket,
+    uid: account.uid,
+    allowedOrigins: config.env.useEmulators
+      ? [FIREBASE_STORAGE_ORIGIN, ...FIREBASE_STORAGE_EMULATOR_ORIGINS]
+      : [FIREBASE_STORAGE_ORIGIN],
+  });
+  return ref ? { status: 'valid', url, ref } : { status: 'invalid' };
 }
 
-function KycDocumentPreview({ url }: { url?: string }) {
-  if (!url) {
+function KycDocumentPreview({ kycDocument }: { kycDocument: KycDocumentState }) {
+  if (kycDocument.status !== 'valid') {
     return (
       <div className="flex h-48 flex-col items-center justify-center gap-2 rounded-lg border border-dashed text-sm text-muted-foreground">
         <FileWarningIcon className="size-6" aria-hidden />
-        Documento ainda não enviado
+        {kycDocument.status === 'missing'
+          ? 'Documento ainda não enviado'
+          : 'Endereço do documento não reconhecido — arquivo não exibido'}
       </div>
     );
   }
+  const { url, ref } = kycDocument;
   return (
     <div className="flex flex-col gap-2">
-      {isPdf(url) ? (
+      {ref.isPdf ? (
         <iframe
           src={url}
           title="Documento de identificação"
+          referrerPolicy="no-referrer"
           className="h-72 w-full rounded-lg border"
         />
       ) : (
@@ -69,6 +94,7 @@ function KycDocumentPreview({ url }: { url?: string }) {
             alt="Documento de identificação enviado pelo cliente"
             fill
             unoptimized
+            referrerPolicy="no-referrer"
             className="object-contain"
           />
         </div>
@@ -89,7 +115,16 @@ export function KycReviewDialog({ account, onDone }: { account: UserAccount; onD
   const analyst = useAnalyst();
   const [mode, setMode] = useState<'review' | 'reject'>('review');
   const [approving, setApproving] = useState(false);
-  const approvable = checkKycApprovable(account);
+  const kycDocument = resolveKycDocument(account);
+  const kycCheck = checkKycApprovable(account);
+  const approvable =
+    kycCheck.ok && kycDocument.status === 'invalid'
+      ? {
+          ok: false as const,
+          message:
+            'O documento enviado não está no armazenamento da NexPay. Reprove ou peça um novo envio.',
+        }
+      : kycCheck;
 
   const {
     register,
@@ -151,7 +186,7 @@ export function KycReviewDialog({ account, onDone }: { account: UserAccount; onD
         </div>
       </dl>
 
-      <KycDocumentPreview url={account.kycDocumentUrl} />
+      <KycDocumentPreview kycDocument={kycDocument} />
 
       {!approvable.ok && mode === 'review' ? (
         <Alert variant="warning" title="Aprovação indisponível">

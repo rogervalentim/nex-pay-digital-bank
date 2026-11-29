@@ -45,7 +45,7 @@ export function readClientEnv(): EnvResult {
       appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
     },
     useEmulators: process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS === 'true',
-    demoAccessEnabled: process.env.NEXT_PUBLIC_DEMO_ACCESS_ENABLED !== 'false',
+    demoAccessEnabled: process.env.NEXT_PUBLIC_DEMO_ACCESS_ENABLED === 'true',
   });
 
   cached = result.success

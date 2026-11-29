@@ -51,7 +51,7 @@ describe('readClientEnv', () => {
           appId: '1:123:web:abc',
         },
         useEmulators: false,
-        demoAccessEnabled: true,
+        demoAccessEnabled: false,
       },
     });
   });
@@ -60,9 +60,14 @@ describe('readClientEnv', () => {
     const result = loadEnv({
       ...FULL_ENV,
       NEXT_PUBLIC_USE_FIREBASE_EMULATORS: 'true',
-      NEXT_PUBLIC_DEMO_ACCESS_ENABLED: 'false',
+      NEXT_PUBLIC_DEMO_ACCESS_ENABLED: 'true',
     }).readClientEnv();
     expect(result.ok && result.env.useEmulators).toBe(true);
+    expect(result.ok && result.env.demoAccessEnabled).toBe(true);
+  });
+
+  it.each(['1', 'TRUE', 'yes', ''])('mantém o acesso demo desligado para %p', (value) => {
+    const result = loadEnv({ ...FULL_ENV, NEXT_PUBLIC_DEMO_ACCESS_ENABLED: value }).readClientEnv();
     expect(result.ok && result.env.demoAccessEnabled).toBe(false);
   });
 

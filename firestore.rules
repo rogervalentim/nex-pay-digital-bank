@@ -48,6 +48,16 @@ service cloud.firestore {
       return getAfter(docPath('audit_logs', auditId)).data.action == action;
     }
 
+    // URL de download do Storage para kyc/{uid}/{arquivo} (produção ou emulador).
+    // Espelha parseKycDocumentUrl() de @nexpay/shared; o backoffice também confere o bucket.
+    function isKycDocumentUrl(uid, url) {
+      return url is string
+        && url.size() <= 2048
+        && url.matches(
+          '^(https://firebasestorage[.]googleapis[.]com|http://(127[.]0[.]0[.]1|localhost):9199)'
+          + '/v0/b/[a-z0-9._-]+/o/kyc%2F' + uid + '%2F[A-Za-z0-9._-]+[?]alt=media(&token=[A-Za-z0-9-]+)?$');
+    }
+
     // ─────────────────────────────── Config ───────────────────────────────
 
     match /config/{configId} {
@@ -81,12 +91,20 @@ service cloud.firestore {
         && auditWrittenAfter('kyc-' + uid, 'KYC_REJECTED');
     }
 
-    // Crédito de consignado: apenas incremento de saldo em conta aprovada.
-    // O vínculo valor ↔ proposta é verificado na criação do lançamento (consignadoCredit).
-    function consignadoDisbursement() {
+    // Crédito de consignado: o aumento de saldo precisa ser exatamente o valor de um
+    // lançamento CONSIGNADO_CREDIT novo, criado na mesma transação. O vínculo
+    // lançamento ↔ proposta aprovada é verificado em consignadoCredit().
+    function consignadoDisbursement(uid) {
+      let txId = request.resource.data.lastCreditTransactionId;
+      let txPath = docPath('transactions', txId);
       return resource.data.accountStatus == 'APPROVED'
-        && changedOnly(['balance', 'updatedAt'])
-        && request.resource.data.balance > resource.data.balance
+        && changedOnly(['balance', 'lastCreditTransactionId', 'updatedAt'])
+        && txId is string
+        && txId.matches('^consignado-.+$')
+        && !exists(txPath)
+        && getAfter(txPath).data.type == 'CONSIGNADO_CREDIT'
+        && getAfter(txPath).data.accountId == uid
+        && request.resource.data.balance == resource.data.balance + getAfter(txPath).data.amount
         && isIsoDate(request.resource.data.updatedAt);
     }
 
@@ -95,7 +113,7 @@ service cloud.firestore {
       return isOwner(uid)
         && resource.data.accountStatus == 'PENDING_KYC'
         && changedOnly(['kycDocumentUrl', 'updatedAt'])
-        && request.resource.data.kycDocumentUrl is string;
+        && isKycDocumentUrl(uid, request.resource.data.kycDocumentUrl);
     }
 
     match /users/{uid} {
@@ -107,10 +125,11 @@ service cloud.firestore {
         && request.resource.data.accountStatus == 'PENDING_KYC'
         && request.resource.data.balance == 0
         && !('rejectionReason' in request.resource.data)
-        && !('kycDocumentUrl' in request.resource.data);
+        && !('kycDocumentUrl' in request.resource.data)
+        && !('lastCreditTransactionId' in request.resource.data);
 
       allow update: if (isAnalyst()
-          && (kycApproval(uid) || kycRejection(uid) || consignadoDisbursement()))
+          && (kycApproval(uid) || kycRejection(uid) || consignadoDisbursement(uid)))
         || ownerDocumentUpload(uid);
 
       allow delete: if false;
@@ -187,6 +206,36 @@ service cloud.firestore {
 
     // ───────────────────────────── Auditoria ──────────────────────────────
 
+    // O registro só existe junto da decisão que descreve: o alvo precisa sair do
+    // estado pendente para o estado da ação nesta mesma transação. Sem isso, um
+    // registro avulso forjaria o histórico e, por ser imutável, travaria a decisão real.
+    function kycAuditMatches(logId) {
+      let data = request.resource.data;
+      let userPath = docPath('users', data.targetId);
+      let after = getAfter(userPath).data;
+      return logId == 'kyc-' + data.targetId
+        && data.accountId == data.targetId
+        && get(userPath).data.accountStatus == 'PENDING_KYC'
+        && ((data.action == 'KYC_APPROVED'
+            && after.accountStatus == 'APPROVED'
+            && data.amount == 10000)
+          || (data.action == 'KYC_REJECTED' && after.accountStatus == 'REJECTED'));
+    }
+
+    function creditAuditMatches(logId) {
+      let data = request.resource.data;
+      let requestPath = docPath('consignado_requests', data.targetId);
+      let before = get(requestPath).data;
+      let after = getAfter(requestPath).data;
+      return logId == 'credit-' + data.targetId
+        && before.status == 'UNDER_REVIEW'
+        && data.accountId == before.accountId
+        && ((data.action == 'CREDIT_APPROVED'
+            && after.status == 'APPROVED'
+            && data.amount == before.requestedAmount)
+          || (data.action == 'CREDIT_REJECTED' && after.status == 'REJECTED'));
+    }
+
     // Imutável: apenas criação, uma única vez por decisão (ID determinístico).
     match /audit_logs/{logId} {
       allow read: if isAnalyst();
@@ -194,11 +243,8 @@ service cloud.firestore {
       allow create: if isAnalyst()
         && request.resource.data.id == logId
         && request.resource.data.analystId == request.auth.uid
-        && request.resource.data.action in
-          ['KYC_APPROVED', 'KYC_REJECTED', 'CREDIT_APPROVED', 'CREDIT_REJECTED']
         && isIsoDate(request.resource.data.createdAt)
-        && (logId == 'kyc-' + request.resource.data.targetId
-          || logId == 'credit-' + request.resource.data.targetId);
+        && (kycAuditMatches(logId) || creditAuditMatches(logId));
 
       allow update, delete: if false;
     }

@@ -13,15 +13,20 @@ service firebase.storage {
     }
 
     // kyc/{uid}/{arquivo}: o cliente envia; o próprio cliente e analistas leem.
+    // Arquivos são imutáveis (sem update): o documento analisado não pode ser trocado
+    // depois, e novos envios só são aceitos enquanto a conta aguarda o KYC.
     match /kyc/{uid}/{fileName} {
       allow read: if (request.auth != null && request.auth.uid == uid) || isAnalyst();
 
-      allow create, update: if request.auth != null
+      allow create: if request.auth != null
         && request.auth.uid == uid
+        && fileName.matches('[A-Za-z0-9._-]+')
         && request.resource.size < 10 * 1024 * 1024
-        && request.resource.contentType.matches('image/(jpeg|png|webp)|application/pdf');
+        && request.resource.contentType.matches('image/(jpeg|png|webp)|application/pdf')
+        && firestore.get(/databases/(default)/documents/users/$(uid)).data.accountStatus
+          == 'PENDING_KYC';
 
-      allow delete: if false;
+      allow update, delete: if false;
     }
   }
 }

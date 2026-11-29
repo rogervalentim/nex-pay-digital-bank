@@ -129,6 +129,7 @@ describe('approveConsignado', () => {
     });
     expect(store.writeTo('users/user-123')?.data).toEqual({
       balance: 1_010_000, // R$ 100 de saldo + R$ 10.000 de crédito
+      lastCreditTransactionId: 'consignado-loan-1',
       updatedAt: FIXED_NOW,
     });
     expect(store.writeTo('transactions/consignado-loan-1')?.data).toEqual({

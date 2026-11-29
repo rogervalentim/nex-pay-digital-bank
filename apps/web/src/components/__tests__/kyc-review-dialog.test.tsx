@@ -6,10 +6,11 @@ import userEvent from '@testing-library/user-event';
 import { KycReviewDialog } from '@/components/kyc/kyc-review-dialog';
 import { Dialog } from '@/components/ui/dialog';
 import { DomainError } from '@/lib/errors';
-import { analyst, pendingAccount } from '@/test/fixtures';
+import { analyst, kycDocumentUrl, pendingAccount, STORAGE_BUCKET } from '@/test/fixtures';
 
 const mockApproveKyc = jest.fn<(...args: unknown[]) => Promise<void>>();
 const mockRejectKyc = jest.fn<(...args: unknown[]) => Promise<void>>();
+const mockEnv = { useEmulators: false };
 const mockToastSuccess = jest.fn();
 const mockToastError = jest.fn();
 
@@ -18,6 +19,12 @@ jest.mock('@/lib/firestore/kyc', () => ({
   rejectKyc: (...args: unknown[]) => mockRejectKyc(...args),
 }));
 jest.mock('@/lib/firebase', () => ({ getFirebase: () => ({ db: 'fake-db' }) }));
+jest.mock('@/lib/env', () => ({
+  readClientEnv: () => ({
+    ok: true,
+    env: { firebase: { storageBucket: STORAGE_BUCKET }, useEmulators: mockEnv.useEmulators },
+  }),
+}));
 jest.mock('@/components/providers/auth-provider', () => ({ useAnalyst: () => analyst }));
 jest.mock('sonner', () => ({
   toast: {
@@ -42,6 +49,7 @@ beforeEach(() => {
   mockToastSuccess.mockReset();
   mockToastError.mockReset();
   onDone.mockReset();
+  mockEnv.useEmulators = false;
 });
 
 describe('KycReviewDialog', () => {
@@ -63,8 +71,45 @@ describe('KycReviewDialog', () => {
   });
 
   it('exibe PDF em iframe', () => {
-    renderDialog({ ...pendingAccount, kycDocumentUrl: 'https://storage.example.com/doc.PDF' });
-    expect(screen.getByTitle('Documento de identificação')).toBeInTheDocument();
+    renderDialog({ ...pendingAccount, kycDocumentUrl: kycDocumentUrl('user-123', 'rg.PDF') });
+    expect(screen.getByTitle('Documento de identificação')).toHaveAttribute(
+      'referrerpolicy',
+      'no-referrer',
+    );
+  });
+
+  it.each([
+    [
+      'domínio externo',
+      'https://evil.example.com/v0/b/demo-nexpay.appspot.com/o/kyc%2Fuser-123%2Fa.jpg?alt=media',
+    ],
+    ['outro bucket', kycDocumentUrl().replace('demo-nexpay.appspot.com', 'outro.appspot.com')],
+    ['pasta de outro cliente', kycDocumentUrl('user-999')],
+    [
+      'emulador fora do modo emulador',
+      kycDocumentUrl('user-123', 'a.jpg', 'http://127.0.0.1:9199'),
+    ],
+  ])('não exibe documento com endereço não confiável (%s) e bloqueia a aprovação', (_, url) => {
+    renderDialog({ ...pendingAccount, kycDocumentUrl: url });
+    expect(
+      screen.getByText('Endereço do documento não reconhecido — arquivo não exibido'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Abrir em nova aba/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('não está no armazenamento da NexPay');
+    expect(screen.getByRole('button', { name: /Aprovar e creditar/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reprovar' })).toBeEnabled();
+  });
+
+  it('aceita o Storage Emulator quando os emuladores estão ativos', () => {
+    mockEnv.useEmulators = true;
+    renderDialog({
+      ...pendingAccount,
+      kycDocumentUrl: kycDocumentUrl('user-123', 'a.jpg', 'http://127.0.0.1:9199'),
+    });
+    expect(
+      screen.getByAltText('Documento de identificação enviado pelo cliente'),
+    ).toBeInTheDocument();
   });
 
   it('aprova, credita o bônus e fecha', async () => {
