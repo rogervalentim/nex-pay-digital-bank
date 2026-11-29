@@ -231,6 +231,15 @@ describe('Pix', () => {
     });
   });
 
+  it('createPixTransferSchema com chave inválida reporta só a chave, sem quebrar', () => {
+    const schema = createPixTransferSchema({ balance: 1_000 });
+    const result = schema.safeParse({ pixKey: 'chave-invalida', amount: 5_000 });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((i) => [i.path, i.message])).toEqual([
+      [['pixKey'], 'Chave Pix inválida'],
+    ]);
+  });
+
   it('createPixTransferSchema aponta autotransferência no campo pixKey', () => {
     const schema = createPixTransferSchema({ balance: 1_000, ownPixKeys: ['52998224725'] });
     expect(firstIssue(schema.safeParse({ pixKey: '529.982.247-25', amount: 100 })).path).toEqual([

@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { PIX_DESCRIPTION_MAX_LENGTH } from '../constants';
 import type { Cents } from '../types/common';
+import type { ParsedPixKey } from '../types/pix';
 import type { Transaction } from '../types/transaction';
 import { parsePixKey, validatePixTransfer, type PixTransferInput } from '../domain/pix';
 import { isoDateTimeSchema, positiveCentsSchema } from './common';
@@ -58,15 +59,29 @@ export interface PixTransferSchemaContext extends Omit<
   balance: Cents;
 }
 
+function isParsedPixKey(value: unknown): value is ParsedPixKey {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'value' in value &&
+    typeof value.value === 'string'
+  );
+}
+
 /**
  * Esquema de formulário com as regras de negócio do remetente (saldo, status, limite).
  * Reaproveita `validatePixTransfer` — a regra existe em um único lugar.
  */
 export function createPixTransferSchema(context: PixTransferSchemaContext) {
   return pixTransferFormSchema.superRefine((data, ctx) => {
+    // Chave inválida: o campo já tem o próprio erro e o Zod entrega um marcador de
+    // abortado no lugar da chave normalizada — não há o que validar contra o saldo.
+    const pixKey: unknown = data.pixKey;
+    if (!isParsedPixKey(pixKey)) return;
+
     const result = validatePixTransfer({
       ...context,
-      pixKey: data.pixKey.value,
+      pixKey: pixKey.value,
       amount: data.amount,
     });
     if (!result.ok) {
